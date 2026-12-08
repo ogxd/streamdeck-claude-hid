@@ -46,6 +46,7 @@ For `render` (and also `press`/`hold`, to update the key at once):
   - `icon`, `title`, `color`, `fg`, `accent`: as in the header. Output replaces the header look: only `color`, `fg` and `accent` from the header carry over when absent
   - `value`: big centered text that replaces the icon, like `42%` or `12:30`
   - `text`: small text wrapped on up to 3-4 lines (cut with "…"), replaces the icon and `value`, like a thread or song name
+  - `bgIcon`: icon (same forms as `icon`) drawn large and faint behind everything, in the accent color; `bgOpacity`: 0-1, default 0.22
   - `top`: small label at the top left
   - `footer`: bottom text, replaces `title`
   - `progress`: 0-100 bar above the bottom text; `marker`: 0-100 tick on that bar

@@ -124,7 +124,7 @@ if (event === "render") {
     // Named thread: project on top, thread name fills the key, status shows as the key color.
     // Unnamed thread: icon, status on top, project at the bottom.
     const view = session.name
-      ? { top: projectName, text: session.name, color: s.color, accent: s.accent }
+      ? { bgIcon: "claude", top: projectName, text: session.name, color: s.color, accent: s.accent }
       : { icon: "claude", top: s.top, title: projectName, color: s.color, accent: s.accent };
     console.log(JSON.stringify(view));
   }

@@ -81,10 +81,10 @@ export function wrapText(text, fontSize, maxWidth, maxLines) {
   return lines;
 }
 
-function iconMarkup(icon, cx, cy, size, color, baseDir) {
+function iconMarkup(icon, cx, cy, size, color, baseDir, weight = 1) {
   if (ICONS[icon]) {
     const scale = size / 24;
-    return `<g transform="translate(${cx - size / 2} ${cy - size / 2}) scale(${scale})" fill="none" stroke="${color}" stroke-width="${2 / Math.max(scale, 1) * 1.1}" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</g>`;
+    return `<g transform="translate(${cx - size / 2} ${cy - size / 2}) scale(${scale})" fill="none" stroke="${color}" stroke-width="${(2 / Math.max(scale, 1)) * 1.1 * weight}" stroke-linecap="round" stroke-linejoin="round">${ICONS[icon]}</g>`;
   }
   if (/\.(svg|png|jpe?g)$/i.test(icon) && baseDir) {
     try {
@@ -120,6 +120,11 @@ export function renderSvg(view, baseDir) {
     const bottom = view.footer ?? view.title;
     const hasProgress = typeof view.progress === "number";
     const parts = [`<rect width="${size}" height="${size}" fill="${bg}"/>`];
+    if (view.bgIcon) {
+      // Large faint icon behind the content.
+      const opacity = typeof view.bgOpacity === "number" ? view.bgOpacity : 0.22;
+      parts.push(`<g opacity="${opacity}">${iconMarkup(view.bgIcon, 40, 40, 70, accent, baseDir, 2.6)}</g>`);
+    }
 
     if (view.top !== undefined && view.top !== "") {
       parts.push(`<text x="8" y="17" font-size="13" font-weight="700" fill="${fg}" fill-opacity="0.75">${escapeXml(fit(view.top, 10))}</text>`);
