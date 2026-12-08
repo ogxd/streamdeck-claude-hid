@@ -9,6 +9,6 @@ case "$1" in
   press) open -a "$MINIDECK_PARAM_APP" ;;
   render)
     label="${MINIDECK_PARAM_LABEL:-$MINIDECK_PARAM_APP}"
-    printf '{"title":"%s"}\n' "${label//\"/}"
+    printf '{"icon":"app","title":"%s"}\n' "${label//\"/}"
     ;;
 esac

@@ -1,5 +1,5 @@
 // @name Claude session
-// @desc Shows a Claude Code session of the Claude desktop app and its status. Press to open it.
+// @desc Shows a Claude Code session (project, thread name, status as color: green idle, blue busy, orange needs input). Press to open it.
 // @icon claude
 // @title Claude
 // @color #16181d
@@ -120,7 +120,13 @@ if (event === "render") {
     console.log(JSON.stringify({ icon: "claude", title: label, accent: "#3c4250", fg: "#7d8494" }));
   } else {
     const s = STATUS[session.status] ?? STATUS.idle;
-    console.log(JSON.stringify({ icon: "claude", top: s.top, title: path.basename(session.cwd ?? "?"), color: s.color, accent: s.accent }));
+    const projectName = path.basename(session.cwd ?? "?");
+    // Named thread: project on top, thread name fills the key, status shows as the key color.
+    // Unnamed thread: icon, status on top, project at the bottom.
+    const view = session.name
+      ? { top: projectName, text: session.name, color: s.color, accent: s.accent }
+      : { icon: "claude", top: s.top, title: projectName, color: s.color, accent: s.accent };
+    console.log(JSON.stringify(view));
   }
 } else if (event === "press") {
   if (session?.desktop && /^[0-9a-f-]{36}$/i.test(session.sessionId ?? "")) {

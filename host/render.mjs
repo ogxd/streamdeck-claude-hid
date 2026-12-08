@@ -39,6 +39,48 @@ function fit(text, max) {
   return s.length <= max ? s : s.slice(0, max - 1) + "…";
 }
 
+// Rough Helvetica Bold glyph widths, in em, to wrap text without a layout engine.
+function charWidth(c) {
+  if (" .,:;'|!iIjlft()[]".includes(c)) return 0.3;
+  if ("mwMW".includes(c)) return 0.86;
+  if (c >= "A" && c <= "Z") return 0.68;
+  return 0.57;
+}
+
+function textWidth(s, fontSize) {
+  let w = 0;
+  for (const c of s) w += charWidth(c);
+  return w * fontSize;
+}
+
+/** Word-wraps text into at most maxLines lines of maxWidth pixels, with an ellipsis when cut. */
+export function wrapText(text, fontSize, maxWidth, maxLines) {
+  const words = String(text).trim().split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  const push = () => { if (line) lines.push(line); line = ""; };
+  for (let word of words) {
+    // A word wider than a line is split.
+    while (textWidth(word, fontSize) > maxWidth) {
+      let cut = word.length;
+      while (cut > 1 && textWidth(word.slice(0, cut), fontSize) > maxWidth) cut--;
+      push();
+      lines.push(word.slice(0, cut));
+      word = word.slice(cut);
+    }
+    const candidate = line ? `${line} ${word}` : word;
+    if (textWidth(candidate, fontSize) <= maxWidth) line = candidate;
+    else { push(); line = word; }
+  }
+  push();
+  if (lines.length > maxLines) {
+    let last = lines[maxLines - 1];
+    while (last.length > 1 && textWidth(last + "…", fontSize) > maxWidth) last = last.slice(0, -1);
+    lines.splice(maxLines - 1, lines.length, last.replace(/\s+$/, "") + "…");
+  }
+  return lines;
+}
+
 function iconMarkup(icon, cx, cy, size, color, baseDir) {
   if (ICONS[icon]) {
     const scale = size / 24;
@@ -83,7 +125,25 @@ export function renderSvg(view, baseDir) {
       parts.push(`<text x="8" y="17" font-size="13" font-weight="700" fill="${fg}" fill-opacity="0.75">${escapeXml(fit(view.top, 10))}</text>`);
     }
     const centerY = bottom ? (hasProgress ? 38 : 34) : 40;
-    if (view.value !== undefined && view.value !== "") {
+    const hasTop = view.top !== undefined && view.top !== "";
+    if (view.text !== undefined && view.text !== "") {
+      // Wrapped text between the top label and the bottom text.
+      const areaTop = hasTop ? 23 : 6;
+      const areaBottom = hasProgress ? 51 : bottom ? 58 : 74;
+      const maxLines = Math.max(1, Math.floor((areaBottom - areaTop) / 12));
+      let fontSize = 12;
+      let lines = wrapText(view.text, fontSize, 68, maxLines);
+      if (lines.length === maxLines && lines.at(-1).endsWith("…")) {
+        fontSize = 10.5;
+        lines = wrapText(view.text, fontSize, 68, Math.max(1, Math.floor((areaBottom - areaTop) / 10.5)));
+      }
+      const lineHeight = fontSize * 1.12;
+      const firstY = (areaTop + areaBottom) / 2 - ((lines.length - 1) * lineHeight) / 2;
+      const tspans = lines
+        .map((l, n) => `<tspan x="40" y="${(firstY + n * lineHeight).toFixed(1)}" dy="0.35em">${escapeXml(l)}</tspan>`)
+        .join("");
+      parts.push(`<text text-anchor="middle" font-size="${fontSize}" font-weight="700" fill="${fg}">${tspans}</text>`);
+    } else if (view.value !== undefined && view.value !== "") {
       const v = fit(view.value, 8);
       const fontSize = v.length <= 3 ? 30 : v.length <= 5 ? 24 : 17;
       parts.push(`<text x="40" y="${centerY}" dy="0.35em" text-anchor="middle" font-size="${fontSize}" font-weight="800" fill="${fg}">${escapeXml(v)}</text>`);

@@ -136,7 +136,10 @@ function viewOf(i) {
   const k = keys[i];
   if (k.missing) return { title: "missing", icon: "x", color: "#3a1214", accent: "#ff6b6b" };
   if (!k.meta) return { color: "#000000" };
-  return { ...staticView(k.meta), ...(k.dynamic ?? {}), pressed: k.pressed, alert: k.alert };
+  // Script output replaces the header look; only the header colors carry over.
+  const base = staticView(k.meta);
+  const view = k.dynamic ? { color: base.color, fg: base.fg, accent: base.accent, ...k.dynamic } : base;
+  return { ...view, pressed: k.pressed, alert: k.alert };
 }
 
 const svgs = new Array(KEY_COUNT).fill("");

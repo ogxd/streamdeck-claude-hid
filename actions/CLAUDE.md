@@ -43,8 +43,9 @@ A script that only acts on `press` must ignore other events (`[ "$1" = "press" ]
 For `render` (and also `press`/`hold`, to update the key at once):
 
 - A JSON object, all fields optional:
-  - `icon`, `title`, `color`, `fg`, `accent`: as in the header, override it
+  - `icon`, `title`, `color`, `fg`, `accent`: as in the header. Output replaces the header look: only `color`, `fg` and `accent` from the header carry over when absent
   - `value`: big centered text that replaces the icon, like `42%` or `12:30`
+  - `text`: small text wrapped on up to 3-4 lines (cut with "…"), replaces the icon and `value`, like a thread or song name
   - `top`: small label at the top left
   - `footer`: bottom text, replaces `title`
   - `progress`: 0-100 bar above the bottom text; `marker`: 0-100 tick on that bar
