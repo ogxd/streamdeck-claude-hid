@@ -11,7 +11,7 @@
 // @param stop_on_hold:bool=true Long-press stops the session (the key then moves to the next one)
 // @hold
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -64,8 +64,80 @@ function listing() {
     }
     a.desktop = a.app?.endsWith("/Claude.app") ?? false;
   }
+  markSeen(agents);
   try { writeFileSync(cache, JSON.stringify(agents)); } catch {}
   return agents;
+}
+
+// ---------- "needs to be seen" ----------
+// The Claude app records, per thread, when it was last opened (lastFocusedAt) and
+// when its last turn ended (lastTurnEdgeAt). A thread needs to be seen when a turn
+// ended after the user last looked at it. The thread open in the Claude app while
+// the app is in front counts as looked at; that is remembered in SEEN_FILE.
+
+const APP_SESSIONS = path.join(os.homedir(), "Library/Application Support/Claude/claude-code-sessions");
+const SEEN_FILE = path.join(process.env.MINIDECK_HOME ?? path.join(os.homedir(), ".minideck"), "state", "claude-seen.json");
+
+function appSessions() {
+  const byCli = new Map();
+  const recent = Date.now() - 3 * 86400e3;
+  const walk = (dir, depth) => {
+    let names = [];
+    try { names = readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      if (depth < 2) { walk(file, depth + 1); continue; }
+      if (!name.startsWith("local_") || !name.endsWith(".json")) continue;
+      try {
+        if (statSync(file).mtimeMs < recent) continue;
+        const s = JSON.parse(readFileSync(file, "utf8"));
+        if (s.cliSessionId) byCli.set(s.cliSessionId, s);
+      } catch {}
+    }
+  };
+  walk(APP_SESSIONS, 0);
+  return byCli;
+}
+
+function claudeInFront() {
+  try {
+    const asn = execFileSync("/usr/bin/lsappinfo", ["front"], { timeout: 1000 }).toString().trim();
+    const info = execFileSync("/usr/bin/lsappinfo", ["info", "-only", "bundleid", asn], { timeout: 1000 }).toString();
+    return info.includes(CLAUDE_APP);
+  } catch {
+    return false;
+  }
+}
+
+function readSeen() {
+  try { return JSON.parse(readFileSync(SEEN_FILE, "utf8")); } catch { return {}; }
+}
+
+function writeSeen(seen) {
+  try {
+    mkdirSync(path.dirname(SEEN_FILE), { recursive: true });
+    writeFileSync(SEEN_FILE, JSON.stringify(seen));
+  } catch {}
+}
+
+function markSeen(agents) {
+  const records = appSessions();
+  const seen = readSeen();
+  let open;
+  for (const r of records.values()) {
+    if (!r.isArchived && (open === undefined || (r.lastFocusedAt ?? 0) > (open.lastFocusedAt ?? 0))) open = r;
+  }
+  const now = Date.now();
+  if (open && claudeInFront()) seen[open.cliSessionId] = now;
+  for (const a of agents) {
+    const r = records.get(a.sessionId);
+    if (!r) continue;
+    const lastLook = Math.max(r.lastFocusedAt ?? 0, seen[a.sessionId] ?? 0);
+    a.unseen = a.status === "idle" && (r.lastTurnEdgeAt ?? 0) > lastLook + 1500;
+  }
+  // Forget threads that are gone.
+  for (const id of Object.keys(seen)) if (!records.has(id)) delete seen[id];
+  writeSeen(seen);
 }
 
 // Projects pinned on other keys are not offered to slot keys.
@@ -130,6 +202,10 @@ if (event === "render") {
     const view = session.name
       ? { bgIcon: "claude", top: projectName, text: session.name, color: s.color, accent: s.accent }
       : { icon: "claude", top: s.top, title: projectName, color: s.color, accent: s.accent };
+    // Glowing outline: slow while thinking, fast while asking, steady pulse when a reply waits to be seen.
+    if (session.status === "busy") view.glow = "slow";
+    else if (session.status === "waiting") view.glow = "fast";
+    else if (session.unseen) view.glow = true;
     console.log(JSON.stringify(view));
   }
 } else if (event === "hold" && process.env.MINIDECK_PARAM_STOP_ON_HOLD !== "false") {
@@ -143,6 +219,12 @@ if (event === "render") {
   rmSync(CACHE, { force: true });
   if (alive()) process.exit(1);
 } else if (event === "press" || event === "hold") {
+  if (session?.sessionId) {
+    const seen = readSeen();
+    seen[session.sessionId] = Date.now();
+    writeSeen(seen);
+    rmSync(CACHE, { force: true });
+  }
   if (session?.desktop && /^[0-9a-f-]{36}$/i.test(session.sessionId ?? "")) {
     execFileSync("/usr/bin/open", ["-b", CLAUDE_APP, `claude://resume?session=${session.sessionId}`]);
   } else if (session?.app) {

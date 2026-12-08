@@ -150,14 +150,33 @@ function draw(i) {
   notify();
 }
 
-function pushImage(i) {
-  if (!connected || !svgs[i]) return;
+function pushImage(i, svg = svgs[i]) {
+  if (!connected || !svg) return;
   try {
-    toDevice({ type: "image", key: i, bmp: svgToMiniBmp(svgs[i]).toString("base64") });
+    toDevice({ type: "image", key: i, bmp: svgToMiniBmp(svg).toString("base64") });
   } catch (err) {
     log(`render key ${i} failed: ${err.message}`);
   }
 }
+
+// ---------- glow animation ----------
+// Keys whose view has "glow" pulse on the device. The UI keeps a still frame.
+
+const GLOW_FPS = 8;
+const GLOW_PERIOD_MS = { slow: 2400, fast: 900 };
+
+setInterval(() => {
+  if (!connected) return;
+  const t = Date.now();
+  for (let i = 0; i < KEY_COUNT; i++) {
+    const view = viewOf(i);
+    if (!view.glow) continue;
+    const period = GLOW_PERIOD_MS[view.glow] ?? 1500;
+    // 16 brightness steps, so frames repeat and come from the render cache.
+    const glowPhase = Math.round(((Math.sin((2 * Math.PI * t) / period) + 1) / 2) * 16) / 16;
+    pushImage(i, renderSvg({ ...view, glowPhase }, config.actionsDir));
+  }
+}, 1000 / GLOW_FPS);
 
 async function runEvent(i, event) {
   const k = keys[i];

@@ -53,6 +53,7 @@ For `render` (and also `press`/`hold`, to update the key at once):
   - `footer`: bottom text, replaces `title`
   - `progress`: 0-100 bar above the bottom text; `marker`: 0-100 tick on that bar
   - `dim`: true to darken the key
+  - `glow`: pulsing outline on the device, `true` (1.5s pulse), `"slow"` (2.4s) or `"fast"` (0.9s); `glowColor`: default `#ffffff`. The config UI shows it still
   - `goto`: `"next"`, `"prev"` or a page number (1-based) to switch page
   - `brightness`: 0-100
 - Raw SVG starting with `<svg` (drawn as is, scaled to 80x80)

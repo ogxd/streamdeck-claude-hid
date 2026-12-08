@@ -173,6 +173,17 @@ export function renderSvg(view, baseDir) {
   }
   const overlays = [];
   if (view.dim) overlays.push(`<rect width="${size}" height="${size}" fill="#000" fill-opacity="0.5"/>`);
+  if (view.glow) {
+    // Pulsing white outline; glowPhase (0-1) is driven by the host's animation loop.
+    const phase = typeof view.glowPhase === "number" ? view.glowPhase : 0.7;
+    const color = typeof view.glowColor === "string" ? view.glowColor : "#ffffff";
+    const a = (0.3 + 0.7 * phase).toFixed(3);
+    overlays.push(
+      `<defs><filter id="glow" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="${(1.5 + 2 * phase).toFixed(2)}"/></filter></defs>`,
+      `<rect x="3" y="3" width="74" height="74" rx="11" fill="none" stroke="${color}" stroke-width="6" opacity="${a}" filter="url(#glow)"/>`,
+      `<rect x="3" y="3" width="74" height="74" rx="11" fill="none" stroke="${color}" stroke-width="2" opacity="${a}"/>`,
+    );
+  }
   if (view.pressed) overlays.push(`<rect width="${size}" height="${size}" fill="#000" fill-opacity="0.4"/>`);
   if (view.alert) overlays.push(`<rect x="2" y="2" width="${size - 4}" height="${size - 4}" fill="none" stroke="#ff4d4f" stroke-width="4" rx="6"/>`);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">${body}${overlays.join("")}</svg>`;
@@ -185,8 +196,25 @@ const BMP_HEADER = Buffer.from([
   0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 ]);
 
+// Rendering loads system fonts and is slow; animations repeat the same frames, so keep recent ones.
+const bmpCache = new Map();
+const BMP_CACHE_SIZE = 256;
+
 /** SVG to the Mini's key format: 80x80 BGR BMP, rotated 90 degrees and flipped. */
 export function svgToMiniBmp(svg) {
+  const hit = bmpCache.get(svg);
+  if (hit) {
+    bmpCache.delete(svg);
+    bmpCache.set(svg, hit);
+    return hit;
+  }
+  const out = renderBmp(svg);
+  bmpCache.set(svg, out);
+  if (bmpCache.size > BMP_CACHE_SIZE) bmpCache.delete(bmpCache.keys().next().value);
+  return out;
+}
+
+function renderBmp(svg) {
   const rendered = new Resvg(svg, {
     fitTo: { mode: "width", value: KEY_SIZE },
     font: { loadSystemFonts: true, defaultFontFamily: "Helvetica" },
