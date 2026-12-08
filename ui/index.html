@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniDeck</title>
+<style>
+  :root {
+    --bg: #0e0f12;
+    --panel: #16181d;
+    --panel-2: #1d2027;
+    --line: #2a2e37;
+    --text: #e8eaef;
+    --muted: #8b91a0;
+    --accent: #7c9cff;
+    --danger: #ff6b6b;
+    --ok: #3ddc84;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    display: grid;
+    grid-template-rows: auto 1fr;
+  }
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 14px 22px; border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .02em; }
+  .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+  .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .spacer { flex: 1; }
+  .bright { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
+  input[type=range] { accent-color: var(--accent); width: 140px; }
+
+  main { display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  .stage { padding: 28px; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 22px; }
+  .palette { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+
+  .tabs { display: flex; gap: 6px; align-items: center; }
+  .tab, .btn {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 6px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px;
+  }
+  .tab.active { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .btn:hover, .tab:hover { border-color: var(--muted); }
+  .btn.danger { color: var(--danger); }
+  .btn.small { padding: 4px 10px; font-size: 12px; }
+
+  .deck {
+    background: linear-gradient(180deg, #23262e, #17191e);
+    border: 1px solid #30343e; border-radius: 26px;
+    padding: 22px; display: grid; grid-template-columns: repeat(3, 112px); gap: 16px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05);
+  }
+  .key {
+    width: 112px; height: 112px; border-radius: 16px; overflow: hidden; position: relative;
+    background: #000; border: 2px solid #2b2f38; cursor: pointer;
+    transition: transform .08s, border-color .12s;
+  }
+  .key svg { width: 100%; height: 100%; display: block; }
+  .key:hover { border-color: #4a5060; }
+  .key.selected { border-color: var(--accent); }
+  .key.drop { border-color: var(--accent); transform: scale(1.04); }
+  .key .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #3a3f4a; font-size: 28px; pointer-events: none; }
+  .hint { color: var(--muted); font-size: 12.5px; text-align: center; max-width: 440px; }
+
+  .inspector {
+    width: min(100%, 440px); background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .inspector[hidden] { display: none; }
+  .inspector h2 { margin: 0; font-size: 15px; }
+  .inspector .desc { color: var(--muted); margin: 0; font-size: 13px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; color: var(--muted); }
+  .field input {
+    background: var(--bg); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 8px 10px; font: inherit;
+  }
+  .field input:focus { outline: none; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
+
+  .palette-head { padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 10px; }
+  .palette-head h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .search {
+    background: var(--bg); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 8px 10px; font: inherit; width: 100%;
+  }
+  .list { overflow: auto; padding: 4px 10px 10px; flex: 1; }
+  .list.drop { background: rgba(255,107,107,.06); }
+  .item {
+    display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: center;
+    padding: 8px; border-radius: 10px; cursor: grab; border: 1px solid transparent;
+  }
+  .item:hover { background: var(--panel-2); border-color: var(--line); }
+  .item .thumb { width: 44px; height: 44px; border-radius: 9px; overflow: hidden; background: #000; }
+  .item .thumb svg { width: 100%; height: 100%; display: block; }
+  .item .name { font-weight: 600; font-size: 13.5px; }
+  .item .sub { color: var(--muted); font-size: 12px; line-height: 1.3; }
+  .palette-foot { border-top: 1px solid var(--line); padding: 12px 16px; color: var(--muted); font-size: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .palette-foot code { color: var(--text); word-break: break-all; font-size: 11.5px; }
+
+  @media (max-width: 820px) {
+    main { grid-template-columns: 1fr; }
+    .palette { border-left: none; border-top: 1px solid var(--line); max-height: 50vh; }
+    .deck { grid-template-columns: repeat(3, 88px); padding: 16px; gap: 12px; }
+    .key { width: 88px; height: 88px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>MiniDeck</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
+  <div class="spacer"></div>
+  <label class="bright">Brightness <input type="range" id="brightness" min="0" max="100" step="5"></label>
+</header>
+<main>
+  <section class="stage">
+    <div class="tabs" id="tabs"></div>
+    <div class="deck" id="deck"></div>
+    <div class="hint">Drag an action onto a key. Drag a key onto another to swap, or back to the list to clear it. Double-click a key to test it.</div>
+    <div class="inspector" id="inspector" hidden></div>
+  </section>
+  <aside class="palette">
+    <div class="palette-head">
+      <h2>Actions</h2>
+      <input class="search" id="search" placeholder="Filter actions">
+    </div>
+    <div class="list" id="list"></div>
+    <div class="palette-foot">
+      <div>Scripts folder<br><code id="dir"></code></div>
+      <div class="row"><button class="btn small" id="reload">Rescan</button></div>
+    </div>
+  </aside>
+</main>
+<script>
+let state = null;
+let selected = null;
+let inspectorFor = null;
+
+const $ = (id) => document.getElementById(id);
+const api = (method, url, body) =>
+  fetch(url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+
+function pages() { return structuredClone(state.config.pages); }
+function savePages(p) { state.config.pages = p; api("PUT", "/api/config", { pages: p }); }
+
+function actionById(id) { return state.actions.find((a) => a.id === id); }
+
+function render() {
+  $("dot").classList.toggle("on", state.connected);
+  $("statusText").textContent = state.connected ? "Stream Deck Mini connected" : "Device not connected";
+  if (document.activeElement !== $("brightness")) $("brightness").value = state.config.brightness;
+  $("dir").textContent = state.config.actionsDir;
+  renderTabs();
+  renderDeck();
+  renderList();
+  renderInspector();
+}
+
+function renderTabs() {
+  const tabs = $("tabs");
+  tabs.innerHTML = "";
+  state.config.pages.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (i === state.page ? " active" : "");
+    b.textContent = p.name || `Page ${i + 1}`;
+    b.onclick = () => { selected = null; api("POST", "/api/page", { page: i }); };
+    b.ondblclick = () => {
+      const name = prompt("Page name", p.name || "");
+      if (name === null) return;
+      const ps = pages(); ps[i].name = name; savePages(ps);
+    };
+    tabs.append(b);
+  });
+  const add = document.createElement("button");
+  add.className = "btn small"; add.textContent = "+ Page";
+  add.onclick = () => { const ps = pages(); ps.push({ name: "", keys: {} }); savePages(ps); };
+  tabs.append(add);
+  if (state.config.pages.length > 1) {
+    const del = document.createElement("button");
+    del.className = "btn small danger"; del.textContent = "Delete page";
+    del.onclick = () => {
+      if (!confirm(`Delete page ${state.page + 1}?`)) return;
+      const ps = pages(); ps.splice(state.page, 1); selected = null; savePages(ps);
+    };
+    tabs.append(del);
+  }
+}
+
+function renderDeck() {
+  const deck = $("deck");
+  deck.innerHTML = "";
+  const bindings = state.config.pages[state.page]?.keys ?? {};
+  for (let i = 0; i < 6; i++) {
+    const k = document.createElement("div");
+    k.className = "key" + (selected === i ? " selected" : "");
+    k.innerHTML = state.keys[i] || "";
+    if (!bindings[i]) k.insertAdjacentHTML("beforeend", '<div class="empty">+</div>');
+    k.draggable = !!bindings[i];
+    k.onclick = () => { selected = i; inspectorFor = null; render(); };
+    k.ondblclick = () => { if (bindings[i]) api("POST", "/api/press", { key: i }); };
+    k.ondragstart = (e) => e.dataTransfer.setData("text/x-key", String(i));
+    k.ondragover = (e) => { e.preventDefault(); k.classList.add("drop"); };
+    k.ondragleave = () => k.classList.remove("drop");
+    k.ondrop = (e) => {
+      e.preventDefault(); k.classList.remove("drop");
+      const ps = pages();
+      const keys = ps[state.page].keys;
+      const action = e.dataTransfer.getData("text/x-action");
+      const from = e.dataTransfer.getData("text/x-key");
+      if (action) {
+        const a = actionById(action);
+        const params = {};
+        for (const p of a?.params ?? []) if (p.default) params[p.id] = p.default;
+        keys[i] = { action, params };
+      } else if (from !== "") {
+        const f = Number(from);
+        if (f === i) return;
+        const tmp = keys[i];
+        if (keys[f]) keys[i] = keys[f]; else delete keys[i];
+        if (tmp) keys[f] = tmp; else delete keys[f];
+      } else return;
+      selected = i; inspectorFor = null;
+      savePages(ps);
+    };
+    deck.append(k);
+  }
+}
+
+function renderList() {
+  const q = $("search").value.trim().toLowerCase();
+  const list = $("list");
+  list.innerHTML = "";
+  const items = state.actions.filter((a) => !q || (a.name + " " + a.desc + " " + a.id).toLowerCase().includes(q));
+  if (items.length === 0) list.innerHTML = '<p class="hint">No actions. Add scripts to the folder below.</p>';
+  for (const a of items) {
+    const el = document.createElement("div");
+    el.className = "item";
+    el.draggable = true;
+    el.title = a.id;
+    el.innerHTML = `<div class="thumb">${a.preview}</div><div><div class="name"></div><div class="sub"></div></div>`;
+    el.querySelector(".name").textContent = a.name;
+    el.querySelector(".sub").textContent = a.desc || a.id;
+    el.ondragstart = (e) => e.dataTransfer.setData("text/x-action", a.id);
+    el.onclick = () => {
+      if (selected === null) return;
+      const ps = pages();
+      const params = {};
+      for (const p of a.params) if (p.default) params[p.id] = p.default;
+      ps[state.page].keys[selected] = { action: a.id, params };
+      inspectorFor = null;
+      savePages(ps);
+    };
+    list.append(el);
+  }
+}
+
+function renderInspector() {
+  const box = $("inspector");
+  if (selected === null) { box.hidden = true; return; }
+  const b = state.config.pages[state.page]?.keys?.[selected];
+  const sig = JSON.stringify([state.page, selected, b?.action]);
+  // Keep the panel while the user is typing in it.
+  if (inspectorFor === sig && box.contains(document.activeElement)) return;
+  inspectorFor = sig;
+  box.hidden = false;
+  box.innerHTML = "";
+  if (!b) {
+    box.innerHTML = `<h2>Key ${selected + 1}</h2><p class="desc">Empty. Drag an action here, or click one in the list.</p>`;
+    return;
+  }
+  const a = actionById(b.action);
+  const h = document.createElement("h2");
+  h.textContent = a ? a.name : `${b.action} (missing)`;
+  box.append(h);
+  const p = document.createElement("p");
+  p.className = "desc";
+  p.textContent = a ? (a.desc || a.id) : "This script is no longer in the folder.";
+  box.append(p);
+  if (a) {
+    const tags = document.createElement("div");
+    tags.className = "row";
+    tags.innerHTML = `<span class="tag">${a.id}</span>` + (a.interval > 0 ? `<span class="tag">refresh ${a.interval}s</span>` : a.interval < 0 ? '<span class="tag">render once</span>' : "") + (a.hold ? '<span class="tag">hold</span>' : "");
+    box.append(tags);
+    for (const param of a.params) {
+      const f = document.createElement("div");
+      f.className = "field";
+      const label = document.createElement("label");
+      label.textContent = param.label;
+      const input = document.createElement("input");
+      input.value = b.params?.[param.id] ?? "";
+      input.placeholder = param.default || "";
+      let t;
+      input.oninput = () => {
+        clearTimeout(t);
+        t = setTimeout(() => {
+          const ps = pages();
+          const kb = ps[state.page].keys[selected];
+          kb.params = { ...(kb.params ?? {}), [param.id]: input.value };
+          savePages(ps);
+        }, 450);
+      };
+      f.append(label, input);
+      box.append(f);
+    }
+  }
+  const row = document.createElement("div");
+  row.className = "row";
+  if (a) {
+    const test = document.createElement("button");
+    test.className = "btn small"; test.textContent = "Test press";
+    test.onclick = () => api("POST", "/api/press", { key: selected });
+    row.append(test);
+    if (a.hold) {
+      const hold = document.createElement("button");
+      hold.className = "btn small"; hold.textContent = "Test hold";
+      hold.onclick = () => api("POST", "/api/press", { key: selected, event: "hold" });
+      row.append(hold);
+    }
+  }
+  const clear = document.createElement("button");
+  clear.className = "btn small danger"; clear.textContent = "Clear key";
+  clear.onclick = () => { const ps = pages(); delete ps[state.page].keys[selected]; inspectorFor = null; savePages(ps); };
+  row.append(clear);
+  box.append(row);
+}
+
+const list = $("list");
+list.ondragover = (e) => { if (e.dataTransfer.types.includes("text/x-key")) { e.preventDefault(); list.classList.add("drop"); } };
+list.ondragleave = () => list.classList.remove("drop");
+list.ondrop = (e) => {
+  list.classList.remove("drop");
+  const from = e.dataTransfer.getData("text/x-key");
+  if (from === "") return;
+  e.preventDefault();
+  const ps = pages();
+  delete ps[state.page].keys[Number(from)];
+  inspectorFor = null;
+  savePages(ps);
+};
+
+$("search").oninput = () => renderList();
+$("reload").onclick = () => api("POST", "/api/reload");
+let bt;
+$("brightness").oninput = (e) => {
+  clearTimeout(bt);
+  bt = setTimeout(() => api("PUT", "/api/config", { brightness: Number(e.target.value) }), 150);
+};
+
+function connect() {
+  const es = new EventSource("/api/events");
+  es.onmessage = (e) => { state = JSON.parse(e.data); render(); };
+  es.onerror = () => {
+    $("dot").classList.remove("on");
+    $("statusText").textContent = "Host not running";
+  };
+}
+connect();
+</script>
+</body>
+</html>

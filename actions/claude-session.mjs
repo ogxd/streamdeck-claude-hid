@@ -1,0 +1,133 @@
+// @name Claude session
+// @desc Shows a Claude Code session of the Claude desktop app and its status. Press to open it.
+// @icon claude
+// @title Claude
+// @color #16181d
+// @accent #d97757
+// @interval 3
+// @param slot=1 Session slot (1 = oldest running session not pinned elsewhere)
+// @param project Pin to a project folder (absolute path, overrides slot)
+// @param client=desktop Which sessions: desktop (Claude app only) or all
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const event = process.argv[2] ?? "render";
+const slot = Math.max(1, Number(process.env.MINIDECK_PARAM_SLOT) || 1);
+const project = (process.env.MINIDECK_PARAM_PROJECT ?? "").replace(/\/+$/, "");
+const client = process.env.MINIDECK_PARAM_CLIENT || "desktop";
+const CLAUDE_APP = "com.anthropic.claudefordesktop";
+
+function claudeBinary() {
+  const home = os.homedir();
+  for (const f of [path.join(home, ".local/bin/claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]) {
+    if (existsSync(f)) return f;
+  }
+  return "claude";
+}
+
+// Several keys refresh at once: share one listing for a few seconds.
+function listing() {
+  const cache = path.join(os.tmpdir(), "minideck-claude-agents.json");
+  try {
+    if (Date.now() - statSync(cache).mtimeMs < 2500) return JSON.parse(readFileSync(cache, "utf8"));
+  } catch {}
+  const agents = JSON.parse(
+    execFileSync(claudeBinary(), ["agents", "--json"], {
+      timeout: 6000,
+      env: { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+    }).toString(),
+  );
+  const ps = execFileSync("/bin/ps", ["-axo", "pid=,ppid=,comm="]).toString();
+  const procs = new Map();
+  for (const line of ps.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) procs.set(Number(m[1]), { ppid: Number(m[2]), comm: m[3] });
+  }
+  for (const a of agents) {
+    // Walk up the process tree to find the app hosting the session.
+    let pid = a.pid;
+    for (let i = 0; i < 12 && pid > 1; i++) {
+      const p = procs.get(pid);
+      if (!p) break;
+      const app = /^(.*?\.app)\/Contents\/MacOS\//.exec(p.comm);
+      if (app && !p.comm.includes("/claude-code/")) {
+        a.app = app[1];
+        break;
+      }
+      pid = p.ppid;
+    }
+    a.desktop = a.app?.endsWith("/Claude.app") ?? false;
+  }
+  try { writeFileSync(cache, JSON.stringify(agents)); } catch {}
+  return agents;
+}
+
+// Projects pinned on other keys are not offered to slot keys.
+function pinnedProjects() {
+  try {
+    const home = process.env.MINIDECK_HOME ?? path.join(os.homedir(), ".minideck");
+    const config = JSON.parse(readFileSync(path.join(home, "config.json"), "utf8"));
+    const pins = new Set();
+    for (const page of config.pages ?? []) {
+      for (const b of Object.values(page.keys ?? {})) {
+        if (b.action === "claude-session.mjs" && b.params?.project) pins.add(b.params.project.replace(/\/+$/, ""));
+      }
+    }
+    return pins;
+  } catch {
+    return new Set();
+  }
+}
+
+function inProject(cwd, dir) {
+  return cwd === dir || cwd?.startsWith(dir + "/");
+}
+
+function pick() {
+  const sessions = listing()
+    .filter((a) => a.kind === "interactive" && a.pid !== undefined && (client === "all" || a.desktop))
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
+  if (project) {
+    const mine = sessions.filter((a) => inProject(a.cwd, project));
+    return mine.at(-1);
+  }
+  const pins = [...pinnedProjects()];
+  const free = sessions.filter((a) => !pins.some((p) => inProject(a.cwd, p)));
+  return free[slot - 1];
+}
+
+const STATUS = {
+  idle: { top: "idle", color: "#0f2e1b", accent: "#5fd38d" },
+  busy: { top: "busy", color: "#10233f", accent: "#7fb0ff" },
+  waiting: { top: "input", color: "#4a2508", accent: "#ffae4d" },
+};
+
+let session;
+try {
+  session = pick();
+} catch (err) {
+  if (event === "render") {
+    console.log(JSON.stringify({ icon: "claude", title: "error", top: "claude", accent: "#ff6b6b" }));
+    process.exit(0);
+  }
+}
+
+if (event === "render") {
+  if (!session) {
+    const label = project ? path.basename(project) : `slot ${slot}`;
+    console.log(JSON.stringify({ icon: "claude", title: label, accent: "#3c4250", fg: "#7d8494" }));
+  } else {
+    const s = STATUS[session.status] ?? STATUS.idle;
+    console.log(JSON.stringify({ icon: "claude", top: s.top, title: path.basename(session.cwd ?? "?"), color: s.color, accent: s.accent }));
+  }
+} else if (event === "press") {
+  if (session?.desktop && /^[0-9a-f-]{36}$/i.test(session.sessionId ?? "")) {
+    execFileSync("/usr/bin/open", ["-b", CLAUDE_APP, `claude://resume?session=${session.sessionId}`]);
+  } else if (session?.app) {
+    execFileSync("/usr/bin/open", ["-a", session.app]);
+  } else {
+    execFileSync("/usr/bin/open", ["-b", CLAUDE_APP]);
+  }
+}

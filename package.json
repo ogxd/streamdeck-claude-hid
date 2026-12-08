@@ -1,0 +1,14 @@
+{
+  "name": "minideck",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stream Deck Mini host where every key action is a script.",
+  "type": "module",
+  "scripts": {
+    "start": "node host/main.mjs",
+    "build": "./install.sh build"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  }
+}

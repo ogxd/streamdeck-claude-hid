@@ -1,0 +1,387 @@
+// MiniDeck host: maps keys to action scripts, draws keys, serves the config UI.
+// Talks to mini-hid over stdin (device events) and stdout (images). Logs go to stderr.
+import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import { runAction, scanActions, staticView } from "./actions.mjs";
+import { ICON_NAMES, renderSvg, svgToMiniBmp } from "./render.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DATA_DIR = process.env.MINIDECK_HOME ?? path.join(os.homedir(), ".minideck");
+const CONFIG_PATH = path.join(DATA_DIR, "config.json");
+const KEY_COUNT = 6;
+const HOLD_MS = 600;
+
+const log = (msg) => process.stderr.write(`[${new Date().toISOString()}] ${msg}\n`);
+
+// ---------- config ----------
+
+const DEFAULT_CONFIG = {
+  port: 7357,
+  brightness: 80,
+  actionsDir: path.join(ROOT, "actions"),
+  pages: [{ keys: {} }],
+};
+
+function loadConfig() {
+  try {
+    const c = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    return normalizeConfig({ ...DEFAULT_CONFIG, ...c });
+  } catch {
+    return normalizeConfig(structuredClone(DEFAULT_CONFIG));
+  }
+}
+
+function normalizeConfig(c) {
+  if (!Array.isArray(c.pages) || c.pages.length === 0) c.pages = [{ keys: {} }];
+  c.pages = c.pages.map((p) => {
+    const keys = {};
+    for (const [k, b] of Object.entries(p?.keys ?? {})) {
+      const i = Number(k);
+      if (Number.isInteger(i) && i >= 0 && i < KEY_COUNT && b && typeof b.action === "string") {
+        keys[i] = { action: b.action, params: typeof b.params === "object" && b.params ? b.params : {} };
+      }
+    }
+    return { name: typeof p?.name === "string" ? p.name : "", keys };
+  });
+  c.brightness = Math.max(0, Math.min(100, Number(c.brightness) || 0));
+  return c;
+}
+
+function saveConfig() {
+  mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = CONFIG_PATH + ".tmp";
+  writeFileSync(tmp, JSON.stringify(config, null, 2) + "\n");
+  renameSync(tmp, CONFIG_PATH);
+}
+
+let config = loadConfig();
+if (!existsSync(CONFIG_PATH)) saveConfig();
+let actions = scanActions(config.actionsDir);
+let page = 0;
+
+// ---------- device link ----------
+
+let connected = false;
+const toDevice = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
+
+// MINIDECK_STANDALONE=1 runs the UI and scripts without a device (for testing).
+if (!process.stdin.isTTY && !process.env.MINIDECK_STANDALONE) {
+  readline.createInterface({ input: process.stdin }).on("line", (line) => {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.type === "connected") {
+      connected = true;
+      log(`device connected: ${msg.product} ${msg.serial}`);
+      toDevice({ type: "brightness", percent: config.brightness });
+      for (let i = 0; i < KEY_COUNT; i++) pushImage(i);
+      notify();
+    } else if (msg.type === "disconnected") {
+      connected = false;
+      log("device disconnected");
+      notify();
+    } else if (msg.type === "key") {
+      onKey(msg.key, msg.pressed);
+    }
+  });
+  process.stdin.on("end", () => { log("supervisor gone, exiting"); process.exit(0); });
+}
+
+// ---------- keys ----------
+
+/** Runtime state of the 6 physical keys for the current page. */
+const keys = Array.from({ length: KEY_COUNT }, () => ({}));
+
+function binding(i) {
+  return config.pages[page]?.keys?.[i];
+}
+
+function stateDir(i) {
+  return path.join(DATA_DIR, "state", `p${page + 1}-k${i}`);
+}
+
+function unmountKey(i) {
+  const k = keys[i];
+  clearInterval(k.timer);
+  clearTimeout(k.holdTimer);
+  clearTimeout(k.alertTimer);
+  keys[i] = { generation: (k.generation ?? 0) + 1 };
+}
+
+function mountKey(i) {
+  unmountKey(i);
+  const k = keys[i];
+  const b = binding(i);
+  const meta = b ? actions.get(b.action) : undefined;
+  k.binding = b;
+  k.meta = meta;
+  k.dynamic = undefined;
+  if (b && !meta) k.missing = true;
+  if (meta && meta.interval !== 0) runEvent(i, "render");
+  if (meta?.interval > 0) {
+    k.timer = setInterval(() => runEvent(i, "render"), Math.max(1, meta.interval) * 1000);
+  }
+  draw(i);
+}
+
+function mountPage() {
+  for (let i = 0; i < KEY_COUNT; i++) mountKey(i);
+  notify();
+}
+
+function viewOf(i) {
+  const k = keys[i];
+  if (k.missing) return { title: "missing", icon: "x", color: "#3a1214", accent: "#ff6b6b" };
+  if (!k.meta) return { color: "#000000" };
+  return { ...staticView(k.meta), ...(k.dynamic ?? {}), pressed: k.pressed, alert: k.alert };
+}
+
+const svgs = new Array(KEY_COUNT).fill("");
+
+function draw(i) {
+  svgs[i] = renderSvg(viewOf(i), config.actionsDir);
+  pushImage(i);
+  notify();
+}
+
+function pushImage(i) {
+  if (!connected || !svgs[i]) return;
+  try {
+    toDevice({ type: "image", key: i, bmp: svgToMiniBmp(svgs[i]).toString("base64") });
+  } catch (err) {
+    log(`render key ${i} failed: ${err.message}`);
+  }
+}
+
+async function runEvent(i, event) {
+  const k = keys[i];
+  if (!k.meta) return;
+  if (event === "render" && k.rendering) return;
+  const generation = k.generation;
+  if (event === "render") k.rendering = true;
+  const result = await runAction(k.meta, {
+    event,
+    key: i,
+    page,
+    params: k.binding?.params,
+    stateDir: stateDir(i),
+    timeoutMs: event === "render" ? 8000 : 15000,
+  });
+  if (keys[i].generation !== generation) return; // key was remounted meanwhile
+  k.rendering = false;
+  if (!result.ok) {
+    log(`${k.meta.id} ${event} failed (${result.code}): ${result.stderr.split("\n").slice(-3).join(" | ")}`);
+    if (event !== "render") flashAlert(i);
+  }
+  if (result.output) applyOutput(i, result.output);
+  else if (result.ok && event !== "render" && k.meta.interval !== 0) runEvent(i, "render");
+}
+
+function applyOutput(i, output) {
+  const { goto, brightness, ...view } = output;
+  if (Object.keys(view).length > 0) {
+    keys[i].dynamic = view;
+    draw(i);
+  }
+  if (typeof brightness === "number") setBrightness(brightness);
+  if (goto !== undefined) gotoPage(goto);
+}
+
+function flashAlert(i) {
+  const k = keys[i];
+  k.alert = true;
+  draw(i);
+  clearTimeout(k.alertTimer);
+  k.alertTimer = setTimeout(() => { k.alert = false; draw(i); }, 1200);
+}
+
+function onKey(i, pressed) {
+  const k = keys[i];
+  if (!k) return;
+  if (pressed) {
+    k.pressed = true;
+    k.holdFired = false;
+    draw(i);
+    if (k.meta?.hold) {
+      clearTimeout(k.holdTimer);
+      k.holdTimer = setTimeout(() => {
+        k.holdFired = true;
+        runEvent(i, "hold");
+      }, HOLD_MS);
+    }
+  } else {
+    if (!k.pressed) return;
+    k.pressed = false;
+    clearTimeout(k.holdTimer);
+    draw(i);
+    if (!k.holdFired) runEvent(i, "press");
+    log(`key ${i} ${k.holdFired ? "hold" : "press"}: ${k.meta?.id ?? "empty"}`);
+  }
+}
+
+function gotoPage(target) {
+  const n = config.pages.length;
+  let next = page;
+  if (target === "next") next = (page + 1) % n;
+  else if (target === "prev") next = (page - 1 + n) % n;
+  else if (Number.isInteger(Number(target))) next = Math.max(0, Math.min(n - 1, Number(target) - 1));
+  if (next === page) return;
+  page = next;
+  mountPage();
+}
+
+function setBrightness(percent) {
+  config.brightness = Math.max(0, Math.min(100, Math.round(percent)));
+  saveConfig();
+  if (connected) toDevice({ type: "brightness", percent: config.brightness });
+  notify();
+}
+
+// ---------- actions folder watch ----------
+
+let rescanTimer;
+function watchActions() {
+  try {
+    watch(config.actionsDir, () => {
+      clearTimeout(rescanTimer);
+      rescanTimer = setTimeout(rescan, 300);
+    });
+  } catch (err) {
+    log(`cannot watch ${config.actionsDir}: ${err.message}`);
+  }
+}
+
+function rescan() {
+  const before = actions;
+  actions = scanActions(config.actionsDir);
+  for (let i = 0; i < KEY_COUNT; i++) {
+    const id = binding(i)?.action;
+    const a = id && before.get(id);
+    const b = id && actions.get(id);
+    if (a?.mtime !== b?.mtime || !a !== !b) mountKey(i);
+  }
+  notify();
+}
+
+// ---------- HTTP UI ----------
+
+const sseClients = new Set();
+let notifyTimer;
+function notify() {
+  clearTimeout(notifyTimer);
+  notifyTimer = setTimeout(() => {
+    const data = `data: ${JSON.stringify(snapshot())}\n\n`;
+    for (const res of sseClients) res.write(data);
+  }, 50);
+}
+
+function snapshot() {
+  return {
+    connected,
+    page,
+    config,
+    keys: svgs,
+    icons: ICON_NAMES,
+    actions: [...actions.values()].map((a) => ({
+      id: a.id,
+      name: a.name,
+      desc: a.desc ?? "",
+      params: a.params,
+      hold: a.hold,
+      interval: a.interval,
+      preview: renderSvg(staticView(a), config.actionsDir),
+    })),
+  };
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (d) => { body += d; if (body.length > 1e6) req.destroy(); });
+    req.on("end", () => { try { resolve(body ? JSON.parse(body) : {}); } catch (e) { reject(e); } });
+  });
+}
+
+function send(res, status, obj) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(obj));
+}
+
+const server = http.createServer(async (req, res) => {
+  // Only same-origin requests from the page itself may change anything.
+  const origin = req.headers.origin;
+  if (req.method !== "GET" && origin && !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) {
+    return send(res, 403, { error: "forbidden" });
+  }
+  const url = new URL(req.url, "http://localhost");
+  try {
+    if (req.method === "GET" && url.pathname === "/") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      return res.end(readFileSync(path.join(ROOT, "ui/index.html")));
+    }
+    if (req.method === "GET" && url.pathname === "/api/state") return send(res, 200, snapshot());
+    if (req.method === "GET" && url.pathname === "/api/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+      res.write(`data: ${JSON.stringify(snapshot())}\n\n`);
+      sseClients.add(res);
+      req.on("close", () => sseClients.delete(res));
+      return;
+    }
+    if (req.method === "PUT" && url.pathname === "/api/config") {
+      const body = await readBody(req);
+      const next = normalizeConfig({ ...config, pages: body.pages ?? config.pages, brightness: body.brightness ?? config.brightness });
+      const brightnessChanged = next.brightness !== config.brightness;
+      config = next;
+      saveConfig();
+      if (page >= config.pages.length) page = config.pages.length - 1;
+      if (brightnessChanged && connected) toDevice({ type: "brightness", percent: config.brightness });
+      mountPage();
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/api/page") {
+      const body = await readBody(req);
+      gotoPage(Number(body.page) + 1);
+      notify();
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/api/press") {
+      const body = await readBody(req);
+      const i = Number(body.key);
+      if (!(i >= 0 && i < KEY_COUNT)) return send(res, 400, { error: "bad key" });
+      await runEvent(i, body.event === "hold" ? "hold" : "press");
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/api/reload") {
+      rescan();
+      return send(res, 200, { ok: true });
+    }
+    send(res, 404, { error: "not found" });
+  } catch (err) {
+    send(res, 500, { error: String(err) });
+  }
+});
+
+server.on("error", (err) => {
+  log(`http server: ${err.message}`);
+  process.exit(1);
+});
+server.listen(config.port, "127.0.0.1", () => log(`config UI on http://127.0.0.1:${config.port}`));
+
+const keepAlive = setInterval(() => {
+  for (const res of sseClients) res.write(": ping\n\n");
+}, 20_000);
+
+function shutdown() {
+  clearInterval(keepAlive);
+  for (let i = 0; i < KEY_COUNT; i++) unmountKey(i);
+  process.exit(0);
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+
+watchActions();
+mountPage();
+log(`actions from ${config.actionsDir}: ${[...actions.keys()].join(", ") || "none"}`);
