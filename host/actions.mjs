@@ -47,9 +47,14 @@ export function parseMeta(id, text) {
       case "interval": meta.interval = value === "once" ? -1 : Math.max(0, Number(value) || 0); break;
       case "hold": meta.hold = value === "" || value === "true"; break;
       case "param": {
-        // @param id[=default] Label shown in the UI
-        const pm = /^([A-Za-z_]\w*)(?:=(\S*))?\s*(.*)$/.exec(value);
-        if (pm) meta.params.push({ id: pm[1], default: pm[2] ?? "", label: pm[3] || pm[1] });
+        // @param id[:type][=default] Label shown in the UI. Types: text (default), bool.
+        const pm = /^([A-Za-z_]\w*)(?::(text|bool))?(?:=(\S*))?\s*(.*)$/.exec(value);
+        if (pm) {
+          const type = pm[2] ?? "text";
+          let def = pm[3] ?? "";
+          if (type === "bool") def = def === "true" ? "true" : "false";
+          meta.params.push({ id: pm[1], type, default: def, label: pm[4] || pm[1] });
+        }
         break;
       }
     }
@@ -126,7 +131,9 @@ export function runAction(meta, ctx) {
   };
   for (const p of meta.params) {
     const v = ctx.params?.[p.id];
-    env[`MINIDECK_PARAM_${p.id.toUpperCase()}`] = v === undefined || v === "" ? p.default : String(v);
+    let value = v === undefined || v === "" ? p.default : String(v);
+    if (p.type === "bool") value = value === "true" ? "true" : "false";
+    env[`MINIDECK_PARAM_${p.id.toUpperCase()}`] = value;
   }
   return new Promise((resolve) => {
     let stdout = "";

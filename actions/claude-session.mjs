@@ -8,8 +8,10 @@
 // @param slot=1 Session slot (1 = oldest running session not pinned elsewhere)
 // @param project Pin to a project folder (absolute path, overrides slot)
 // @param client=desktop Which sessions: desktop (Claude app only) or all
+// @param stop_on_hold:bool=true Long-press stops the session (the key then moves to the next one)
+// @hold
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -27,9 +29,11 @@ function claudeBinary() {
   return "claude";
 }
 
+const CACHE = path.join(os.tmpdir(), "minideck-claude-agents.json");
+
 // Several keys refresh at once: share one listing for a few seconds.
 function listing() {
-  const cache = path.join(os.tmpdir(), "minideck-claude-agents.json");
+  const cache = CACHE;
   try {
     if (Date.now() - statSync(cache).mtimeMs < 2500) return JSON.parse(readFileSync(cache, "utf8"));
   } catch {}
@@ -128,7 +132,17 @@ if (event === "render") {
       : { icon: "claude", top: s.top, title: projectName, color: s.color, accent: s.accent };
     console.log(JSON.stringify(view));
   }
-} else if (event === "press") {
+} else if (event === "hold" && process.env.MINIDECK_PARAM_STOP_ON_HOLD !== "false") {
+  if (!session?.pid) process.exit(1);
+  // Ends the Claude Code process of the thread. The Claude app keeps the thread, stopped, in its sidebar.
+  process.kill(session.pid, "SIGTERM");
+  const alive = () => { try { process.kill(session.pid, 0); return true; } catch { return false; } };
+  const deadline = Date.now() + 4000;
+  while (alive() && Date.now() < deadline) execFileSync("/bin/sleep", ["0.2"]);
+  // Drop the shared listing so every key moves on at its next render.
+  rmSync(CACHE, { force: true });
+  if (alive()) process.exit(1);
+} else if (event === "press" || event === "hold") {
   if (session?.desktop && /^[0-9a-f-]{36}$/i.test(session.sessionId ?? "")) {
     execFileSync("/usr/bin/open", ["-b", CLAUDE_APP, `claude://resume?session=${session.sessionId}`]);
   } else if (session?.app) {

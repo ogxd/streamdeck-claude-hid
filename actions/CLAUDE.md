@@ -21,7 +21,8 @@ Metadata lives in comment lines (`#`, `//`, `--` or `;`) in the first 60 lines:
 | `@color #hex` / `@fg #hex` / `@accent #hex` | Background, text, icon and progress color |
 | `@interval 5` | Run `render` every 5 seconds. `@interval once`: render only when the key appears. Omitted: never render, the header alone draws the key |
 | `@hold` | A press longer than 0.6s runs `hold` instead of `press` |
-| `@param id=default Label` | A per-key setting shown in the UI, passed as `MINIDECK_PARAM_<ID>` (id uppercased) |
+| `@param id=default Label` | A per-key text setting shown in the UI, passed as `MINIDECK_PARAM_<ID>` (id uppercased) |
+| `@param id:bool=true Label` | A per-key checkbox, passed as `true` or `false` |
 
 Built-in icons: claude, folder, terminal, lock, next, prev, play, globe, bolt, app, mic, volume, sun, check, x, refresh, code, git, calendar, mail.
 

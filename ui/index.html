@@ -84,6 +84,8 @@
     border-radius: 8px; padding: 8px 10px; font: inherit;
   }
   .field input:focus { outline: none; border-color: var(--accent); }
+  .check { display: flex; align-items: center; gap: 10px; font-size: 13px; cursor: pointer; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; }
 
@@ -220,7 +222,7 @@ function renderDeck() {
       if (action) {
         const a = actionById(action);
         const params = {};
-        for (const p of a?.params ?? []) if (p.default) params[p.id] = p.default;
+        for (const p of a?.params ?? []) if (p.default && p.type !== "bool") params[p.id] = p.default;
         keys[i] = { action, params };
       } else if (from !== "") {
         const f = Number(from);
@@ -255,7 +257,7 @@ function renderList() {
       if (selected === null) return;
       const ps = pages();
       const params = {};
-      for (const p of a.params) if (p.default) params[p.id] = p.default;
+      for (const p of a.params) if (p.default && p.type !== "bool") params[p.id] = p.default;
       ps[state.page].keys[selected] = { action: a.id, params };
       inspectorFor = null;
       savePages(ps);
@@ -292,6 +294,25 @@ function renderInspector() {
     tags.innerHTML = `<span class="tag">${a.id}</span>` + (a.interval > 0 ? `<span class="tag">refresh ${a.interval}s</span>` : a.interval < 0 ? '<span class="tag">render once</span>' : "") + (a.hold ? '<span class="tag">hold</span>' : "");
     box.append(tags);
     for (const param of a.params) {
+      if (param.type === "bool") {
+        const f = document.createElement("label");
+        f.className = "check";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        const current = b.params?.[param.id];
+        input.checked = (current === undefined || current === "" ? param.default : String(current)) === "true";
+        input.onchange = () => {
+          const ps = pages();
+          const kb = ps[state.page].keys[selected];
+          kb.params = { ...(kb.params ?? {}), [param.id]: input.checked ? "true" : "false" };
+          savePages(ps);
+        };
+        const span = document.createElement("span");
+        span.textContent = param.label;
+        f.append(input, span);
+        box.append(f);
+        continue;
+      }
       const f = document.createElement("div");
       f.className = "field";
       const label = document.createElement("label");
