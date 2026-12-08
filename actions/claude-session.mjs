@@ -5,7 +5,7 @@
 // @color #16181d
 // @accent #d97757
 // @interval 3
-// @param slot=1 Thread slot (1 = oldest running thread not pinned elsewhere, stopped threads come after)
+// @param slot=1 Thread slot (1 = newest running thread not pinned elsewhere, stopped threads come after)
 // @param project Pin to a project folder (absolute path, overrides slot)
 // @param client=desktop Which sessions: desktop (Claude app only) or all
 // @param stopped:bool=true Show stopped threads (Claude app threads whose process ended, most recent first)
@@ -214,16 +214,17 @@ function inProject(cwd, dir) {
   return cwd === dir || cwd?.startsWith(dir + "/");
 }
 
-// Running threads first, oldest first (stable keys), then stopped threads, most recent first.
+// Running threads first, newest first (by creation, so keys do not reshuffle on every turn),
+// then stopped threads, most recently active first.
 function pick() {
   const hidden = readJson(HIDDEN_FILE);
   const pool = listing().filter(
     (t) => (client === "all" || t.desktop) && !(hidden[t.cliSessionId] >= t.lastActivityAt && !t.pid),
   );
-  const running = pool.filter((t) => t.pid).sort((a, b) => a.createdAt - b.createdAt);
+  const running = pool.filter((t) => t.pid).sort((a, b) => b.createdAt - a.createdAt);
   const stopped = showStopped ? pool.filter((t) => !t.pid).sort((a, b) => b.lastActivityAt - a.lastActivityAt) : [];
   if (project) {
-    return running.filter((t) => inProject(t.cwd, project)).at(-1) ?? stopped.find((t) => inProject(t.cwd, project));
+    return running.find((t) => inProject(t.cwd, project)) ?? stopped.find((t) => inProject(t.cwd, project));
   }
   const pins = [...pinnedProjects()];
   const free = [...running, ...stopped].filter((t) => !pins.some((p) => inProject(t.cwd, p)));
