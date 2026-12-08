@@ -336,7 +336,14 @@ function renderInspector() {
   }
   const row = document.createElement("div");
   row.className = "row";
-  if (a) {
+  if (a?.updown) {
+    for (const ev of ["down", "up"]) {
+      const t = document.createElement("button");
+      t.className = "btn small"; t.textContent = `Test ${ev}`;
+      t.onclick = () => api("POST", "/api/press", { key: selected, event: ev });
+      row.append(t);
+    }
+  } else if (a) {
     const test = document.createElement("button");
     test.className = "btn small"; test.textContent = "Test press";
     test.onclick = () => api("POST", "/api/press", { key: selected });

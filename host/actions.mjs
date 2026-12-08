@@ -46,6 +46,8 @@ export function parseMeta(id, text) {
       // seconds between renders, or "once" to render only when the key appears
       case "interval": meta.interval = value === "once" ? -1 : Math.max(0, Number(value) || 0); break;
       case "hold": meta.hold = value === "" || value === "true"; break;
+      // Runs "down" when the key goes down and "up" when it comes back, instead of "press".
+      case "updown": meta.updown = value === "" || value === "true"; break;
       case "param": {
         // @param id[:type][=default] Label shown in the UI. Types: text (default), bool.
         const pm = /^([A-Za-z_]\w*)(?::(text|bool))?(?:=(\S*))?\s*(.*)$/.exec(value);

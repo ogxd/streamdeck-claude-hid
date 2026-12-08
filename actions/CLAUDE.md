@@ -21,6 +21,7 @@ Metadata lives in comment lines (`#`, `//`, `--` or `;`) in the first 60 lines:
 | `@color #hex` / `@fg #hex` / `@accent #hex` | Background, text, icon and progress color |
 | `@interval 5` | Run `render` every 5 seconds. `@interval once`: render only when the key appears. Omitted: never render, the header alone draws the key |
 | `@hold` | A press longer than 0.6s runs `hold` instead of `press` |
+| `@updown` | Runs `down` when the key goes down and `up` when it is released, instead of `press` (push to talk). `up` always waits for `down` to finish |
 | `@param id=default Label` | A per-key text setting shown in the UI, passed as `MINIDECK_PARAM_<ID>` (id uppercased) |
 | `@param id:bool=true Label` | A per-key checkbox, passed as `true` or `false` |
 
@@ -28,7 +29,7 @@ Built-in icons: claude, folder, terminal, lock, next, prev, play, globe, bolt, a
 
 ### Invocation
 
-The script is run as `<script> <event>` with event `press`, `hold` or `render`. Working directory: this folder. Timeouts: 8s for render, 15s otherwise.
+The script is run as `<script> <event>` with event `press`, `hold`, `down`, `up` or `render`. Working directory: this folder. Timeouts: 8s for render, 15s otherwise.
 
 Environment:
 

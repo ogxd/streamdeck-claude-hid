@@ -201,9 +201,24 @@ function flashAlert(i) {
   k.alertTimer = setTimeout(() => { k.alert = false; draw(i); }, 1200);
 }
 
+// Down and up events run one after the other, so "up" never overtakes a slow "down".
+function queueEvent(i, event) {
+  const k = keys[i];
+  k.chain = (k.chain ?? Promise.resolve()).then(() => runEvent(i, event));
+  return k.chain;
+}
+
 function onKey(i, pressed) {
   const k = keys[i];
   if (!k) return;
+  if (k.meta?.updown) {
+    if (pressed === !!k.pressed) return;
+    k.pressed = pressed;
+    draw(i);
+    queueEvent(i, pressed ? "down" : "up");
+    log(`key ${i} ${pressed ? "down" : "up"}: ${k.meta.id}`);
+    return;
+  }
   if (pressed) {
     k.pressed = true;
     k.holdFired = false;
@@ -294,6 +309,7 @@ function snapshot() {
       desc: a.desc ?? "",
       params: a.params,
       hold: a.hold,
+      updown: !!a.updown,
       interval: a.interval,
       preview: renderSvg(staticView(a), config.actionsDir),
     })),
@@ -354,7 +370,8 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const i = Number(body.key);
       if (!(i >= 0 && i < KEY_COUNT)) return send(res, 400, { error: "bad key" });
-      await runEvent(i, body.event === "hold" ? "hold" : "press");
+      const event = ["hold", "down", "up"].includes(body.event) ? body.event : "press";
+      await queueEvent(i, event);
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/reload") {
