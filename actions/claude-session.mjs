@@ -5,7 +5,7 @@
 // @color #16181d
 // @accent #d97757
 // @interval 3
-// @param slot=1 Thread slot (1 = newest running thread not pinned elsewhere, stopped threads come after)
+// @param slot=1 Thread slot (1 = running thread you last wrote in, not pinned elsewhere; stopped threads come after)
 // @param project Pin to a project folder (absolute path, overrides slot)
 // @param client=desktop Which sessions: desktop (Claude app only) or all
 // @param stopped:bool=true Show stopped threads (Claude app threads whose process ended, most recent first)
@@ -121,6 +121,8 @@ function buildThreads() {
       desktop: true,
       createdAt: r.createdAt ?? 0,
       lastActivityAt: r.lastActivityAt ?? 0,
+      // Your last message in the thread: moves when you use it, not on every Claude turn.
+      lastUsedAt: r.latestUserFrameAt ?? r.createdAt ?? 0,
       lastFocusedAt: r.lastFocusedAt ?? 0,
       lastTurnEdgeAt: r.lastTurnEdgeAt ?? 0,
     });
@@ -138,6 +140,7 @@ function buildThreads() {
       desktop: a.desktop,
       createdAt: a.startedAt ?? 0,
       lastActivityAt: a.startedAt ?? 0,
+      lastUsedAt: a.startedAt ?? 0,
     });
   }
   markSeen(threads);
@@ -214,15 +217,16 @@ function inProject(cwd, dir) {
   return cwd === dir || cwd?.startsWith(dir + "/");
 }
 
-// Running threads first, newest first (by creation, so keys do not reshuffle on every turn),
-// then stopped threads, most recently active first.
+// Running threads first, then stopped ones, each by your last message in the thread
+// (most recent first). Claude's own turns do not reorder the keys.
 function pick() {
   const hidden = readJson(HIDDEN_FILE);
   const pool = listing().filter(
     (t) => (client === "all" || t.desktop) && !(hidden[t.cliSessionId] >= t.lastActivityAt && !t.pid),
   );
-  const running = pool.filter((t) => t.pid).sort((a, b) => b.createdAt - a.createdAt);
-  const stopped = showStopped ? pool.filter((t) => !t.pid).sort((a, b) => b.lastActivityAt - a.lastActivityAt) : [];
+  const byUse = (a, b) => b.lastUsedAt - a.lastUsedAt;
+  const running = pool.filter((t) => t.pid).sort(byUse);
+  const stopped = showStopped ? pool.filter((t) => !t.pid).sort(byUse) : [];
   if (project) {
     return running.find((t) => inProject(t.cwd, project)) ?? stopped.find((t) => inProject(t.cwd, project));
   }
